@@ -1074,6 +1074,28 @@ function Harvest-All {
     return $taps
 }
 
+# Con dung trong nong trai khong: nut "gieo hat" goc duoi phai chi co o nong trai (chup moi)
+function Test-InFarm {
+    Snap | Out-Null
+    if ((Find "btn_sow" 15).Count) { return $true }
+    Nap 1; Snap | Out-Null                 # popup / chuyen canh thoang qua -> nhin lai 1 lan
+    return [bool](Find "btn_sow" 15).Count
+}
+
+# Bi vang khoi nong trai (03/12: ve sanh chinh) -> dong popup, vao lai nong trai, toi canh ruong.
+# Toi da $MaxFarmReenter lan/luot; qua thi bao loi (de hen lai theo luong loi, khong cho suong tren sanh).
+$MaxFarmReenter = 2
+$script:FarmReenter = 0
+function Reenter-Farm([string]$when) {
+    $script:FarmReenter++
+    try { Save-Shot "vang_khoi_ruong_$($script:FarmReenter)" } catch {}
+    if ($script:FarmReenter -gt $MaxFarmReenter) { throw "Bị văng khỏi nông trại $($script:FarmReenter) lần ($when)" }
+    Log "Khong con o nong trai ($when) -> vao lai nong trai (lan $($script:FarmReenter)/$MaxFarmReenter)"
+    $script:RetryNotes += "🔁 Bị văng khỏi nông trại ($when) → đã vào lại"
+    try { Close-Popups } catch {}
+    Open-Farm
+}
+
 # Lich chay 8 tieng ma khoai cung can dung 8 tieng -> co the toi som vai phut.
 # Chua co o chin thi cho them toi da $WaitRipeMinutes phut, 30 giay kiem tra 1 lan.
 function Wait-Ripe {
@@ -1096,9 +1118,34 @@ function Wait-Ripe {
             Log "Cay da chin (cho $script:WaitedRipeMin phut)"
             return $true
         }
+        # 03/12 15:51-16:04: dang cho thi da o sanh chinh -> cho suong 12 phut. Mat nut gieo hat = khong con o ruong.
+        if (-not (Find "btn_sow" 15).Count -and -not (Test-InFarm)) {
+            Reenter-Farm "lúc chờ cây chín"
+            Snap | Out-Null
+            if ((Find "hand" 25).Count) {
+                $script:WaitedRipeMin = [math]::Max(1, [int][math]::Round(((Get-Date) - $start).TotalMinutes))
+                Log "Cay da chin (cho $script:WaitedRipeMin phut, sau khi vao lai ruong)"
+                return $true
+            }
+            $tr = Get-TimerRipe
+            if ($tr) {
+                $script:GrowRipe = $tr.At
+                Log "Dong ho o dat (sau khi vao lai): o chin som nhat con $($tr.Left) (luc $($tr.At.ToString('HH:mm dd/MM')))"
+                if ($tr.At -gt $deadline) { Log "Chin sau han cho -> khong cho nua"; $script:WaitedRipeMin = [math]::Max(1, [int][math]::Round(((Get-Date) - $start).TotalMinutes)); return $false }
+            }
+        }
     }
     Log "Het $WaitRipeMinutes phut van chua chin"
     $script:WaitedRipeMin = $WaitRipeMinutes
+    # Doc lai dong ho: luc dau co the khong doc duoc -> co gio chin that thi hen dung gio thay vi "thu lai sau 10 phut"
+    if (-not $script:GrowRipe) {
+        if (-not (Test-InFarm)) { Reenter-Farm "hết giờ chờ cây chín" }
+        $tr = Get-TimerRipe
+        if ($tr) {
+            $script:GrowRipe = $tr.At
+            Log "Dong ho o dat (doc lai): o chin som nhat con $($tr.Left) (luc $($tr.At.ToString('HH:mm dd/MM')))"
+        }
+    }
     return $false
 }
 
@@ -1816,6 +1863,11 @@ try {
     }
     # lan thu lai: cong don so o da thu hoach o lan truoc (ruong da thu hoach -> lan nay 0 o chin nhung van phai gieo)
     [void](Retry-Step 'thu_hoach' 'thu hoạch' { Harvest-All })
+    # 03/12 15:51: bi vang ra sanh ngay sau khi vao ruong -> 0 o, khong thay ruong, cho 12 phut tren sanh roi hen sai
+    if ($script:HarvestTotal -eq 0 -and -not (Test-InFarm)) {
+        Reenter-Farm "sau khi thu hoạch"
+        [void](Retry-Step 'thu_hoach' 'thu hoạch' { Harvest-All })
+    }
     $harvested = $script:HarvestTotal    # cong don ca lan lam lai buoc / chay lai ca luot (19/11 15:24, 20/11 08:44: bao thieu 3 va 1 o)
     $script:FieldEmpty = $false
     if ($harvested -eq 0) {
