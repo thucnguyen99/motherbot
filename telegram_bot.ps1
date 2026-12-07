@@ -157,7 +157,9 @@ function Get-ScheduleLines {
         $out += "⏰ ${acc}: $next ($kind$seedTxt)"
     }
     if (-not $out.Count) { $out += "⏰ Chưa có lịch tự động nào" }
-    $off = @(Get-ChildItem (Join-Path $StateDir "*.off") -ErrorAction SilentlyContinue | ForEach-Object { $_.BaseName })
+    # .off ghi "|noi_khac" = script tu tat vi game bao tai khoan dang nhap noi khac (ban dang choi)
+    $off = @(Get-ChildItem (Join-Path $StateDir "*.off") -ErrorAction SilentlyContinue | ForEach-Object {
+        if ((Get-Content $_.FullName -Raw) -match 'noi_khac') { "$($_.BaseName) 🎮 bạn đang chơi (bật lại: /batlich $(($_.BaseName -split '\.')[0]))" } else { $_.BaseName } })
     if ($off.Count) { $out += "⏸️ Đã tắt tự lập lịch: $($off -join ', ')" }
     $pu = Get-PauseUntil
     if ($pu) { $out += "⏸️ Đang tạm dừng mọi lịch tự động tới $($pu.ToString('HH:mm dd/MM/yyyy')) (bật lại: /tiep)" }
@@ -310,7 +312,8 @@ $Help = @"
 /maytinh – RAM, ổ đĩa, CPU, Wi-Fi, VPN, lần khởi động lại / màn hình xanh gần nhất
 /tamdung <số giờ> – tạm dừng mọi lịch tự động (vd: /tamdung 2, /tamdung 0.5). /chay vẫn chạy được
 /tiep – bật lại lịch tự động ngay
-/huylich <tài khoản> – xoá lịch và tắt tự lập lịch của tài khoản, cả nông trại lẫn thám hiểm (bật lại: /chay <tài khoản> cho nông trại, /thamhiem <tài khoản> cho thám hiểm)
+/huylich <tài khoản> – xoá lịch và tắt tự lập lịch của tài khoản, cả nông trại lẫn thám hiểm (bật lại: /chay <tài khoản> cho nông trại, /thamhiem <tài khoản> cho thám hiểm, hoặc /batlich <tài khoản> cả hai)
+/batlich <tài khoản> – bật lại lịch đã tắt (vd khi bot thấy bạn đang chơi: game báo "đăng nhập tại nơi khác"), chạy ngay nông trại + thám hiểm để tự hẹn lần sau
 /datlich <giờ> <chu kỳ> <tài khoản> – cài lịch cố định (vd: /datlich 23:00 8:05 akaka)
 /xoalich – xoá lịch cố định
 /dung – dừng lượt đang chạy, tắt app và thiết bị
@@ -485,6 +488,34 @@ function Handle([string]$text) {
             $run = @(Get-FarmProcs | Where-Object { $_.CommandLine -match ('-Account\s+"?' + [regex]::Escape($acc) + '"?(\s|$)') })
             $note = if ($run.Count) { "`nℹ️ Lượt đang chạy (PID $($run[0].ProcessId)) vẫn chạy nốt nhưng xong sẽ không hẹn lượt sau. Dừng ngay: /dung" } else { "" }
             Reply ("🛑 Đã tắt tự lập lịch của $($acc):`n" + ($done -join "`n") + $note)
+        }
+
+        '/batlich' {
+            # Bat lai lich da tat (/huylich, hoac script tu tat khi game bao "da dang nhap tai noi khac" = ban dang choi):
+            # xoa .off + dem loi, chay ngay nong trai / tham hiem (viec tai khoan co dung) -> moi luot tu hen lan sau
+            if ($arg.Count -ne 1 -or $arg[0] -notmatch $ValidAcc) { Reply "Cách dùng: /batlich <tài khoản>   vd: /batlich akaka"; return }
+            $acc = $arg[0]
+            $mine = @(Get-FarmProcs | Where-Object { $_.CommandLine -match ('-Account\s+"?' + [regex]::Escape($acc) + '"?(\s|$)') })
+            if ($mine.Count) { Reply "⏳ Tài khoản $acc đang có lượt chạy (PID $($mine[0].ProcessId)), chờ xong rồi gửi lại. Xem /trangthai"; return }
+            $started = @()
+            foreach ($j in @(@{ Key = $acc; Name = "🚜 nông trại"; Job = @() },
+                             @{ Key = "$acc.tham_hiem"; Name = "🐎 thám hiểm"; Job = @('-Job', 'tham_hiem') })) {
+                $offFile = Join-Path $StateDir "$($j.Key).off"
+                $stFile = Join-Path $StateDir "$($j.Key).json"
+                $had = Test-Path $offFile
+                if ($had) { Remove-Item $offFile -Force }
+                if (-not ($had -or (Test-Path $stFile))) { continue }   # tai khoan khong dung viec nay
+                if (Test-Path $stFile) {
+                    try { $st = Get-Content $stFile -Raw | ConvertFrom-Json; $st.retries = 0; $st | ConvertTo-Json | Set-Content $stFile -Encoding UTF8 } catch {}
+                }
+                $argv = @('-NoProfile', '-ExecutionPolicy', 'Bypass', '-WindowStyle', 'Hidden', '-File', "`"$Farm`"", '-Account', $acc) + $j.Job + @('-Manual')
+                $p = Start-Process powershell.exe -WindowStyle Hidden -WorkingDirectory $Root -PassThru -ArgumentList $argv
+                BLog "Batlich: chay $($j.Key) PID $($p.Id)"
+                $started += "$($j.Name) (PID $($p.Id))"
+                Start-Sleep -Seconds 2   # luot dau lay truoc thiet bi, luot sau xep hang cho
+            }
+            if (-not $started.Count) { Reply "ℹ️ Tài khoản $acc chưa từng chạy, không có lịch nào để bật. Dùng /chay $acc hoặc /thamhiem $acc"; return }
+            Reply "▶️ Đã bật lại lịch tự động của $($acc): chạy ngay $($started -join ', '). Lượt sau xếp hàng chờ lượt trước xong. Xong mỗi lượt sẽ tự hẹn lần sau. Xem tiến độ: /trangthai"
         }
 
         '/datlich' {
@@ -796,6 +827,7 @@ try {
         @{ command = "tamdung";   description = "Tạm dừng lịch tự động: /tamdung <số giờ>" },
         @{ command = "tiep";      description = "Bật lại lịch tự động" },
         @{ command = "huylich";   description = "Xoá lịch nông trại + thám hiểm: /huylich <tài khoản>" },
+        @{ command = "batlich";   description = "Bật lại lịch đã tắt + chạy ngay: /batlich <tài khoản>" },
         @{ command = "datlich";   description = "Cài lịch cố định: /datlich 23:00 8:05 <tài khoản>" },
         @{ command = "xoalich";   description = "Xoá lịch cố định" },
         @{ command = "dung";      description = "Dừng lượt đang chạy, tắt thiết bị" },

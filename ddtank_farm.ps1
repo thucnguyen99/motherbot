@@ -112,6 +112,11 @@ $MaintTimeZone  = 'SE Asia Standard Time'   # UTC+7: Ha Noi / Bangkok
 $MaintRetryMinutes = 30  # game BAO dang bao tri (popup "May chu dang duoc bao tri") ngoai khung tren (dot xuat / keo dai) -> thu lai sau bay nhieu phut, khong tinh loi
 $MaintPopupMaxScore = 12 # nguong khop mau popup bao tri (templates\popup_baotri.png)
 
+# Ban vao choi tai khoan: game bao "Tai khoan cua ban da dang nhap tai noi khac, hay lien he CSKH!" (popup Nhac nho, 05/12 21:18:
+# script cu khong nhan ra -> dang nhap lai 4 lan, da ban ra lien tuc). Thay popup (o BAT KY buoc nao, kiem tra moi lan chup man hinh)
+# -> dung luot ngay, KHONG dang nhap lai, TAT lich nong trai + tham hiem cua tai khoan cho toi khi ban bat lai (/batlich <tk>)
+$KickedPopupMaxScore = 15   # nguong khop mau templates\popup_noi_khac.png (khop that 0, lech 1px 12.5; popup bao tri 25.7, man khac >= 36)
+
 # Kiem tra may truoc khi mo MuMu (thiet bi can ~2-3 GB RAM). Thieu thi van chay nhung canh bao tren Telegram.
 $MinFreeRamMB  = 2500   # RAM trong (Available) toi thieu
 $MinFreeDiskGB = 5      # dung luong trong toi thieu o C: va o chua script
@@ -346,7 +351,7 @@ $script:NetRepairDone = @()
 
 # Co the thu lai tiep khong (chua het thoi gian, khong tam dung / bao tri / mat mang, loi khong thuoc loai vo ich)
 function Can-Retry([string]$msg) {
-    if ($script:Paused -or $script:InMaintenance) { return $false }
+    if ($script:Paused -or $script:InMaintenance -or $script:Kicked) { return $false }
     if ($msg -match $NoRetryErrors) { return $false }
     if (((Get-Date) - $script:StartTime).TotalMinutes -gt $RetryBudgetMin) { Log "Da chay qua $RetryBudgetMin phut -> khong thu lai nua"; return $false }
     if (-not $Manual -and (Get-MaintenanceEnd (Get-Date))) { return $false }   # chay tay trong gio bao tri (bao tri xong som) van lam lai buoc loi
@@ -452,11 +457,17 @@ function Snap {
     # RAW (khong -p): may ao khong phai nen PNG -> ~0.7s thay vi ~1.3s moi lan chup. Toi da 15 giay.
     # 19/11 10:48: may con 1,1 GB RAM -> anh tra ve bi cat cut ("Anh RAW khong hop le") -> hong ca buoc.
     # Kiem tra du kich thuoc (header w,h + w*h*4 byte), thieu thi chup lai ngay (toi da 3 lan).
+    # Da bi da ra (ban dang choi) -> khong nhin / bam gi nua, ke ca o cac doan code nuot loi roi lam tiep
+    if ($script:Kicked) { throw $script:KickedMsg }
     for ($k = 1; $k -le 3; $k++) {
         try { Invoke-AdbTimed "-s $($script:Serial) exec-out screencap" 15 $Shot }
         catch { Log "Chup man hinh: $($_.Exception.Message) -> ket noi lai adb"; Reset-Adb; throw "Chụp màn hình bị treo (adb không trả lời 15 giây)" }
         $why = Test-RawShot $Shot
-        if (-not $why) { [Vision]::Reset(); return $Shot }
+        if (-not $why) {
+            [Vision]::Reset()
+            if (Test-KickedPopup) { Stop-ForKicked }   # popup "da dang nhap tai noi khac" co the hien o bat ky buoc nao
+            return $Shot
+        }
         Log "Anh chup loi ($why) -> chup lai (lan $k/3)"
         Start-Sleep -Milliseconds 500
     }
@@ -885,6 +896,46 @@ function Stop-ForMaintenance {
     try { Save-Shot "bao_tri" } catch {}
     $script:InMaintenance = $true; $script:MaintSeen = $true
     throw "Máy chủ game đang bảo trì (game báo: Máy chủ đang được bảo trì, vui lòng thử lại sau)"
+}
+
+# Game bao "Tai khoan cua ban da dang nhap tai noi khac, hay lien he CSKH!" = ban dang vao choi tai khoan nay
+# -> dung luot, khong lam lai / khong dang nhap lai (se da ban ra), Plan-NextRun 'noi_khac' tat lich cua tai khoan
+$script:Kicked = $false
+$script:KickedMsg = "Tài khoản đang được đăng nhập ở nơi khác (game báo: Tài khoản của bạn đã đăng nhập tại nơi khác) – bạn đang chơi, bot dừng"
+function Test-KickedPopup { (Find "popup_noi_khac" $KickedPopupMaxScore @(560,350,560,140)).Count -gt 0 }
+function Stop-ForKicked {
+    $script:Kicked = $true
+    Log "Game bao tai khoan da dang nhap tai noi khac (ban dang choi) -> dung luot, khong dang nhap lai"
+    Step "noi_khac"
+    try {   # anh vua chup (khong chup lai: Snap da bi chan)
+        $dst = Join-Path $LogDir "${Stamp}_noi_khac.png"
+        [Vision]::SavePng($Shot, $dst); $script:LastShot = $dst; Log "Da luu anh: $dst"
+    } catch {}
+    throw $script:KickedMsg
+}
+# Lich da bi tat vi ban dang choi (state\<khoa>.off ghi "|noi_khac") -> luot TU DONG khong vao game
+# (vd lich co dinh lap_lich, luot dang xep hang cho luot khac). Chay tay (/chay, /thamhiem, /xemruong) van chay.
+function Test-PlayerOff {
+    if ($Manual -or -not $Account) { return $false }
+    $f = Join-Path $StateDir "$StateKey.off"
+    return ((Test-Path $f) -and ((Get-Content $f -Raw) -match 'noi_khac'))
+}
+# Tat lich nong trai + tham hiem cua tai khoan (giong /huylich): ghi .off "<gio>|noi_khac" + xoa task tu lap lich (ke ca lich du phong)
+function Disable-ForPlayer {
+    New-Item -ItemType Directory -Force $StateDir | Out-Null
+    $now = Get-Date -Format 'yyyy-MM-dd HH:mm:ss'
+    $names = @()
+    foreach ($j in @(@{ Key = $Account; Task = "DDTank Farm - $Account"; Name = 'nông trại'; Cur = -not $IsTH },
+                     @{ Key = "$Account.tham_hiem"; Task = "DDTank Farm - $Account - tham hiem"; Name = 'thám hiểm'; Cur = $IsTH })) {
+        $t = Get-ScheduledTask -TaskName $j.Task -ErrorAction SilentlyContinue
+        # chi tat viec tai khoan nay co dung (dang chay / co lich / da tung chay)
+        if (-not ($j.Cur -or $t -or (Test-Path (Join-Path $StateDir "$($j.Key).json")))) { continue }
+        Set-Content -Path (Join-Path $StateDir "$($j.Key).off") -Value "$now|noi_khac"
+        if ($t) { try { Unregister-ScheduledTask -TaskName $j.Task -Confirm:$false } catch { Log "Xoa lich '$($j.Task)' loi: $($_.Exception.Message)" } }
+        $names += $j.Name
+    }
+    Log "Ban dang choi -> da tat lich $($names -join ' + ') cua $Account (bat lai: /batlich $Account)"
+    return "⛔ Đã tắt lịch tự động $($names -join ' + ') của $Account cho tới khi bạn bật lại: /batlich $Account"
 }
 
 $script:LoggedInThisRun = $false   # luot nay da tu dang nhap 7Road bang $Account chua
@@ -1480,8 +1531,10 @@ function Pop-OfflineNote {
 
 # $outcome: sown (vua gieo) | growing (cay dang lon / khong gieo) | error (loi) | busy (dang co lan chay khac)
 #           | offline (mat mang) | maintenance (dang gio bao tri game) | paused (dang /tamdung)
+#           | noi_khac (game bao tai khoan dang nhap noi khac = ban dang choi -> tat lich)
 # Tra ve 1 dong mo ta de gan vao tin Telegram ($null neu khong tu lap lich)
 function Plan-NextRun([string]$outcome) {
+    if ($outcome -eq 'noi_khac' -and $Account) { return (Disable-ForPlayer) }   # ban dang choi -> tat lich, khong hen lai
     if (-not $AutoSchedule -or -not $Account) { return $null }
     if (Test-Path (Join-Path $StateDir "$StateKey.off")) {
         Log "Tu lap lich dang tat cho $StateKey (state\$StateKey.off)"
@@ -1747,6 +1800,10 @@ if ($Seed) {
 # Chi 1 lan chay mot luc tren thiet bi (lich tu dong va lenh /chay tu bot Telegram co the trung nhau).
 # Trung luot -> XEP HANG CHO luot kia xong roi chay luon (toi da $QueueWaitMin phut), khong chay song song:
 # may 7,9 GB RAM, moi thiet bi MuMu 3 GB -> 2 thiet bi cung luc se het RAM (19/11: chon xep hang thay vi dung them alt3).
+if (Test-PlayerOff) {
+    Log "Lich cua $StateKey dang tat vi ban dang choi (game bao dang nhap noi khac) -> luot tu dong nay khong chay. Bat lai: /batlich $Account"
+    exit 6
+}
 $farmMutex = New-Object System.Threading.Mutex($false, "Local\DDTankFarmRun")
 $gotMutex = $false
 try { $gotMutex = $farmMutex.WaitOne(0) } catch [System.Threading.AbandonedMutexException] { $gotMutex = $true }
@@ -1774,6 +1831,11 @@ if (-not $gotMutex) {
     }
     $script:QueuedMin = [math]::Max(1, [int][math]::Round(((Get-Date) - $qStart).TotalMinutes))
     Log "Toi luot sau khi cho $($script:QueuedMin) phut"
+    # trong luc cho, luot kia gap popup "dang nhap noi khac" va da tat lich -> khong vao game da ban ra
+    if (Test-PlayerOff) {
+        Log "Trong luc cho, lich cua $StateKey da bi tat vi ban dang choi -> khong chay. Bat lai: /batlich $Account"
+        exit 6
+    }
 }
 
 $exitCode = 0
@@ -1842,6 +1904,7 @@ try {
         $script:ThanhVatDone = $true
         try { Retry-Step 'thanh_vat' 'Thánh vật' { Invoke-ThanhVat } { Close-Popups; try { TvBackToLobby } catch {} } }
         catch {
+            if ($script:Kicked) { throw }   # ban dang choi -> dung han, khong ve sanh / vao lai game
             Log "Thanh vat loi, bo qua: $($_.Exception.Message)"
             $script:ThanhVatNote = "⚠️ Thánh vật lỗi, bỏ qua lượt này: $(Short-Err $_.Exception.Message)"
             try { TvBackToLobby }
@@ -1912,8 +1975,12 @@ catch {
     $exitCode = 1
     $err = $_.Exception.Message
     Log "LOI: $err"
+    # Ban dang choi (game bao dang nhap noi khac) -> khong phai loi, tat lich cua tai khoan (Plan-NextRun 'noi_khac')
+    if ($script:Kicked) {
+        $script:Outcome = 'noi_khac'; $exitCode = 6
+    }
     # Dang /tamdung -> khong phai loi, chi hen lai
-    if ($script:Paused) {
+    elseif ($script:Paused) {
         $script:Outcome = 'paused'; $exitCode = 5
     }    # Loi trong gio bao tri game (luc bat dau, hoac game dong cua giua chung) -> khong tinh vao so lan loi
     elseif ($script:InMaintenance -or (Get-MaintenanceEnd (Get-Date))) {
@@ -1929,7 +1996,7 @@ catch {
         $script:Outcome = 'error'
     }
     $script:ErrText = $err
-    if (-not $script:Offline -and -not $script:InMaintenance -and -not $script:Paused) { try { Save-Shot "loi"; Add-Photo (Caption "❌ LỖI: $err") } catch {} }
+    if (-not $script:Offline -and -not $script:InMaintenance -and -not $script:Paused -and -not $script:Kicked) { try { Save-Shot "loi"; Add-Photo (Caption "❌ LỖI: $err") } catch {} }
 }
 finally {
     if ($StayOpen) { Log "Giu nguyen app + thiet bi (-StayOpen)" }
@@ -1947,6 +2014,13 @@ finally {
         if ($script:Paused) {
             # Ban da chu dong tam dung -> khong nhan tin moi lan, chi ghi log
             Log "Dang tam dung -> khong gui Telegram. $nextLine"
+        } elseif ($script:Kicked) {
+            # Ban dang choi -> 1 tin kem anh popup, bao da tat lich + cach bat lai
+            $msg = "$TgHead $(Get-Date -Format 'dd/MM HH:mm')`n🎮 Game báo tài khoản đã đăng nhập tại nơi khác → bạn đang chơi. Bot dừng lượt này, không đăng nhập lại."
+            if ($nextLine) { $msg += "`n$nextLine" }
+            $pic = @($script:LastShot | Where-Object { $_ })
+            Log ("Telegram <- $(if ($pic.Count) { Split-Path $pic[0] -Leaf } else { '(tin chu)' })`n    " + ($msg -replace "`n", "`n    "))
+            [void](Post-Telegram $pic $msg)
         } elseif ($script:InMaintenance) {
             if ($script:MaintSeen) {
                 # Da mo game va game bao bao tri -> gui kem anh popup

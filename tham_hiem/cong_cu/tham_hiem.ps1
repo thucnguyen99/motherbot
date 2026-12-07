@@ -326,5 +326,5 @@ function Invoke-ThamHiem {
     }
     if ($script:ThWaitedMin) { $script:ThLines += "⏳ Đã chờ tổ đội xong $($script:ThWaitedMin) phút" }
     Log ("Tham hiem: nhan $($script:ThClaimed), xuat phat $($script:ThStarted); " + ($script:ThLines -join ' | '))
-    try { Exit-ThamHiem } catch { Log "Ve sanh loi (bo qua): $($_.Exception.Message)" }
+    try { Exit-ThamHiem } catch { if ($script:Kicked) { throw }; Log "Ve sanh loi (bo qua): $($_.Exception.Message)" }   # ban dang choi -> dung, tat lich
 }

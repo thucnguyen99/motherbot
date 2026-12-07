@@ -177,6 +177,10 @@ Nhờ vậy khoai được thu gần như **đúng lúc chín** và gieo lại n
 
 - Giờ đã hẹn có trong tin Telegram, dòng `⏰ Đã tự lập lịch lần tới: …`. Xem tất cả lịch: `/lich` trên Telegram.
 - **Dừng chuỗi** của 1 tài khoản: `/huylich <tài khoản>`. Lệnh này xoá **cả lịch nông trại lẫn lịch thám hiểm** của tài khoản đó và tạo file `state\<tài khoản>.off` + `state\<tài khoản>.tham_hiem.off` (lượt đang chạy xong cũng không hẹn lượt sau, không đặt lịch dự phòng). Tài khoản khác không bị ảnh hưởng. **Bật lại**: `/chay <tài khoản>` cho nông trại, `/thamhiem <tài khoản>` cho thám hiểm (đồng thời xoá đếm lỗi). Nếu không dùng bot: xoá file `.off` rồi chạy tay 1 lần.
+- **Bạn vào chơi thì bot tự nhường** (thêm 07/12): đang chạy mà game hiện popup *Nhắc nhở – "Tài khoản của bạn đã đăng nhập tại nơi khác, hãy liên hệ CSKH!"* (= bạn vừa đăng nhập tài khoản đó ở máy khác) → script **dừng lượt ngay, không làm lại, không đăng nhập lại** (đăng nhập lại sẽ đá bạn ra), tắt app + thiết bị, rồi **tắt lịch nông trại + thám hiểm của tài khoản đó** giống `/huylich` (xoá task tự lập lịch kể cả lịch dự phòng, file `.off` ghi `<giờ>|noi_khac`). Không tính là lỗi. Telegram gửi ảnh popup: `🎮 Game báo tài khoản đã đăng nhập tại nơi khác → bạn đang chơi…` + `⛔ Đã tắt lịch tự động … cho tới khi bạn bật lại: /batlich <tài khoản>`.
+  - Popup được kiểm tra **mỗi lần chụp màn hình** (ảnh mẫu `templates\popup_noi_khac.png`, ngưỡng `$KickedPopupMaxScore` = 15; khớp thật 0, popup bảo trì 25,7), nên hiện ở bước nào cũng nhận ra (vào game, Thánh vật, nông trại, thám hiểm).
+  - Lượt **tự động** khác của tài khoản đó (lịch cố định `lap_lich`, lượt đang xếp hàng chờ) thấy file `.off` có `noi_khac` thì **không vào game**, chỉ ghi log. Chạy tay (`/chay`, `/thamhiem`, `/xemruong`) vẫn chạy.
+  - **Chơi xong, bật lại**: `/batlich <tài khoản>` – xoá `.off`, chạy ngay nông trại + thám hiểm (việc nào tài khoản có dùng), mỗi lượt xong tự hẹn lần sau. Hoặc từng việc: `/chay <tài khoản>`, `/thamhiem <tài khoản>`. `/lich` ghi `🎮 bạn đang chơi` cạnh tài khoản đang bị tắt vì lý do này.
 - Giờ chín của lần gieo gần nhất lưu ở `state\<tài khoản>.json`.
 
 **Gieo nhiều loại hạt** (thêm 19/11):
@@ -373,7 +377,8 @@ Bot tự bật mỗi lần đăng nhập Windows, bị lỗi thì tự khởi đ
 | `/anh` | Chụp màn hình thiết bị `auto` gửi về (chỉ khi thiết bị đang bật) |
 | `/log` | 40 dòng cuối log lần chạy gần nhất |
 | `/lich` | Xem tất cả lịch: lịch cố định + lịch tự lập của từng tài khoản, tài khoản nào đang tắt tự lập lịch |
-| `/huylich <tài khoản>` | Xoá lịch và tắt tự lập lịch của tài khoản đó, **cả nông trại lẫn thám hiểm**, cho tới khi bật lại: `/chay <tài khoản>` (nông trại), `/thamhiem <tài khoản>` (thám hiểm) |
+| `/huylich <tài khoản>` | Xoá lịch và tắt tự lập lịch của tài khoản đó, **cả nông trại lẫn thám hiểm**, cho tới khi bật lại: `/chay <tài khoản>` (nông trại), `/thamhiem <tài khoản>` (thám hiểm) hoặc `/batlich <tài khoản>` (cả hai) |
+| `/batlich <tài khoản>` | Bật lại lịch đã tắt (`/huylich`, hoặc bot tự tắt khi thấy bạn đang chơi – popup *"đăng nhập tại nơi khác"*): xoá `.off` + đếm lỗi, chạy ngay nông trại + thám hiểm (việc nào tài khoản có dùng) để tự hẹn lần sau |
 | `/datlich <giờ> <chu kỳ> <tài khoản>` | Cài lịch cố định, giống `lap_lich.bat` (mục 4, cách 2). vd `/datlich 23:00 8:05 akaka` |
 | `/xoalich` | Xoá lịch cố định |
 | `/dung` | Dừng lượt đang chạy, tắt app DDTank và thiết bị `auto`. Lượt bị dừng không gửi ảnh |
@@ -724,7 +729,7 @@ ddtank-farm\
 ├─ README.md              tài liệu này
 ├─ templates\             ảnh mẫu (chụp ở 1600x900); seed_<tên>.png = hạt giống, timer_digits.txt = mẫu chữ số đồng hồ ô đất
 ├─ logs\                  log + ảnh mỗi lần chạy
-├─ state\                 <tk>.hat = hạt cố định của tài khoản; giờ khoai chín từng tài khoản (tự lập lịch), file .off = đã /huylich, .offline = đang mất mạng,
+├─ state\                 <tk>.hat = hạt cố định của tài khoản; giờ khoai chín từng tài khoản (tự lập lịch), file .off = đã /huylich (ghi "noi_khac" = bot tự tắt vì bạn đang chơi), .offline = đang mất mạng,
 │                         lich_su.jsonl = lịch sử mọi lượt chạy (/thongke), _tamdung.txt = đang /tamdung tới giờ nào
 │                         (logs\telegram_cho_gui\ = tin Telegram chờ gửi bù khi có mạng)
 ├─ backup\                bản sao các phiên bản cũ (xem mục 6)
@@ -1012,6 +1017,7 @@ Nhật ký các lỗi xảy ra khi script chạy thật trên máy (không tính
 | 22/11 00:13, 08:25; 23/11 00:47, 01:25 | Thu hoạch xong nhưng báo *"Không tìm thấy hạt khoai tây"*, không gieo (lượt sau / `/chay` mới gieo được). Ảnh lỗi: bảng hạt **không mở**, chỉ còn nút *gieo hạt* | Bảng hạt có mở (log thấy tiêu đề, không phải *"lần 2"*), nhưng lần chụp đầu danh sách hạt chưa hiện xong → script **vuốt ngay** để cuộn → chạm ra ngoài lúc bảng còn đang trượt vào → game đóng bảng; 12 lần cuộn sau đều vuốt vào khoảng trống. Lượt thành công thấy hạt ngay lần chụp đầu nên không vuốt. Hay gặp sau khi khởi động lại thiết bị / mở lại game (máy chậm) | `Find-Seed`: 2 lần đầu chưa thấy hạt thì **chỉ chờ**, không vuốt; mỗi vòng kiểm tra tiêu đề bảng còn không, bảng đã đóng thì lưu ảnh `bang_hat_dong_N`, **mở lại bảng** (tối đa 2 lần) rồi tìm lại. Test offline 4 kịch bản (sửa 23/11, chưa chạy thật vì thiết bị đang dùng) | 🟡 |
 | 23/11 07:58 (thám hiểm) | Tổ đội 2 còn ~1 phút 50 giây là xong nhưng **không được nhận thưởng / cho đi tiếp**; Telegram ghi *"Tổ đội 2: đang thám hiểm – không đọc được giờ xong"*. Tổ đội 2 đứng không tới lượt sau (19:56) | Đồng hồ tổ 2 đọc ra `00:01:50` nhưng độ lệch 9,70 > ngưỡng 6 → bị bỏ hẳn, không vào danh sách *"sắp xong, ngồi chờ"*. Tổ 2 chỉ được đọc từ 1 góc (chọn tab 1). Cuối lượt không kiểm tra lại tổ không biết giờ, dù tổ 2 đã xong lúc ~08:00 khi script còn ở màn thám hiểm tới 08:03 | `ThReadTimers`: tổ nào chưa đọc chắc thì **chọn tab 3 đọc lại**; đọc *không chắc* (lệch ≤ 15, `$ThHintMaxDist`) vẫn dùng để **quyết định ngồi chờ** (xong hay chưa vẫn xác nhận bằng nút Nhận / Xuất phát, không dùng để hẹn lịch). Trước khi về: tổ đội *đang chạy mà không biết giờ* → bấm vào kiểm tra lại 1 lần, xong thì nhận + cho đi tiếp. Test offline bằng đồng hồ giả 3 kịch bản (dựng lại đúng lượt 07:58). Chưa chạy thật | 🟡 |
 | 03/12 15:48 | Chờ cây chín đủ 12 phút rồi hẹn *"cây chưa chín, thử lại lần 1/3"* sau 10 phút, trong khi ruộng còn ~7 tiếng mới chín (23:26) | Ngay sau bước thu hoạch đã **bị văng ra sảnh chính** (ảnh *dang_trong* là sảnh). Script không nhận ra nên không đọc được đồng hồ ô đất, chờ suông 12 phút trên sảnh. Nếu lặp 3 lần thì chuỗi tự lập lịch dừng | Thu 0 ô mà mất nút *gieo hạt* → vào lại nông trại (tối đa 2 lần/lượt, có ảnh *vang_khoi_ruong*); trong lúc chờ cũng kiểm tra; hết giờ chờ thì đọc lại đồng hồ trước khi hẹn *thử lại* | 🟡 |
+| 05/12 21:18 (thám hiểm) | Lượt thám hiểm vào sảnh rồi báo *"Không vào được màn Thú cưỡi"*, *"Không thấy nút Dạy dỗ"*, khởi động lại thiết bị, **đăng nhập lại 4 lần** rồi báo lỗi *"Không vào được sảnh chính"*. Mọi ảnh lỗi đều là popup *"Tài khoản của bạn đã đăng nhập tại nơi khác"* | Bạn đang chơi tài khoản đó ở máy khác. Script không nhận ra popup, coi là lỗi thường → làm lại / đăng nhập lại, **đá bạn ra liên tục**, còn hẹn lượt sau | Thêm ảnh mẫu `popup_noi_khac.png`, kiểm tra mỗi lần chụp màn hình; thấy thì dừng lượt, không đăng nhập lại, tắt lịch nông trại + thám hiểm của tài khoản tới khi `/batlich` (mục 4). Kiểm tra trên 9 ảnh lỗi lượt này: nhận ra cả 9, không nhận nhầm ảnh nào khác trong `logs\` | 🟡 |
 ---
 
 ## 14. Thú cưỡi thám hiểm (tự lập lịch như nông trại)
